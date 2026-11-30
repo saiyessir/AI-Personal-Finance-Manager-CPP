@@ -12,7 +12,7 @@ FROM ubuntu:24.04 AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates libsqlite3-0 libssl3 zlib1g \
+    ca-certificates libsqlite3-0 libssl3t64 zlib1g \
     && rm -rf /var/lib/apt/lists/* && mkdir -p /var/data
 COPY --from=builder /app/build/finance_manager /app/finance_manager
 COPY --from=builder /app/web /app/web
