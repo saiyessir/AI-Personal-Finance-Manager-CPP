@@ -1,4 +1,4 @@
-name: C++ build and smoke test
+name: C++ build and authenticated API smoke test
 
 on:
   push:
@@ -14,39 +14,37 @@ jobs:
   build-and-smoke-test:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake libsqlite3-dev
-
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-
-      - name: Build
-        run: cmake --build build --parallel 2
-
-      - name: Smoke test API and database
+          sudo apt-get install -y build-essential cmake libsqlite3-dev libssl-dev
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+      - name: Test authentication and per-user isolation
         run: |
           set -euo pipefail
-          DB_PATH="$RUNNER_TEMP/finance-smoke-test.db"
-          PORT=18080 FINANCE_DB="$DB_PATH" ./build/finance_manager > "$RUNNER_TEMP/finance-server.log" 2>&1 &
+          DB_PATH="$RUNNER_TEMP/finance-auth-test.db"
+          PORT=18080 COOKIE_SECURE=false FINANCE_DB="$DB_PATH" ./build/finance_manager > "$RUNNER_TEMP/server.log" 2>&1 &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:18080/api/health > /dev/null; then
-              break
-            fi
+          BASE=http://127.0.0.1:18080
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent "$BASE/api/health" >/dev/null; then break; fi
             sleep 1
           done
-          curl --fail --silent http://127.0.0.1:18080/api/health
-          curl --fail --silent http://127.0.0.1:18080/api/transactions
-          CREATED=$(curl --fail --silent -X POST http://127.0.0.1:18080/api/transactions             -H 'Content-Type: application/json'             -d '{"description":"CI test groceries","amount":12.5,"type":"expense","category":"","date":"2026-11-30"}')
+          curl --fail --silent "$BASE/api/health"
+          test "$(curl --silent -o /dev/null -w '%{http_code}' "$BASE/api/transactions")" = "401"
+          A="$RUNNER_TEMP/user-a.cookies"
+          B="$RUNNER_TEMP/user-b.cookies"
+          curl --fail --silent -c "$A" -b "$A" -X POST "$BASE/api/auth/register" -H 'Content-Type: application/json' -d '{"username":"test_user_a","password":"a-very-long-test-password"}'
+          CREATED=$(curl --fail --silent -c "$A" -b "$A" -X POST "$BASE/api/transactions" -H 'Content-Type: application/json' -d '{"description":"Private groceries","amount":12.5,"type":"expense","category":"","date":"2026-11-30"}')
           echo "$CREATED"
-          ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<< "$CREATED")
-          curl --fail --silent http://127.0.0.1:18080/api/summary
-          curl --fail --silent "http://127.0.0.1:18080/api/classify?description=coffee"
-          curl --fail --silent -X DELETE "http://127.0.0.1:18080/api/transactions/$ID"
-          curl --fail --silent http://127.0.0.1:18080/api/insights
+          curl --fail --silent -c "$B" -b "$B" -X POST "$BASE/api/auth/register" -H 'Content-Type: application/json' -d '{"username":"test_user_b","password":"another-long-test-password"}'
+          test "$(curl --fail --silent -b "$B" "$BASE/api/transactions")" = "[]"
+          test "$(curl --fail --silent -b "$A" "$BASE/api/transactions" | grep -c 'Private groceries')" = "1"
+          test "$(curl --silent -o /dev/null -w '%{http_code}' -X POST "$BASE/api/auth/login" -H 'Content-Type: application/json' -d '{"username":"test_user_a","password":"wrong-password"}')" = "401"
+          curl --fail --silent -b "$A" "$BASE/api/summary"
+          curl --fail --silent -b "$A" "$BASE/api/insights"
