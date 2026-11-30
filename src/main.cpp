@@ -8,6 +8,7 @@
 #include <iostream>
 #include <unordered_map>
 #include <chrono>
+#include <mutex>
 using nlohmann::json;
 static std::string cookieValue(const httplib::Request& req,const std::string& key){
     if(!req.has_header("Cookie"))return "";
@@ -25,6 +26,8 @@ int main(){
     const char* secureEnv=std::getenv("COOKIE_SECURE");
     const std::string dbPath=dbEnv?dbEnv:"data/finance.db";const int port=portEnv?std::stoi(portEnv):8080;
     const bool secureCookie=secureEnv&&std::string(secureEnv)=="true";
+    std::mutex attemptsMutex;std::unordered_map<std::string,std::pair<int,std::chrono::steady_clock::time_point>> attempts;
+    auto rateLimited=[&](const std::string& ip){std::lock_guard lock(attemptsMutex);auto now=std::chrono::steady_clock::now();auto& a=attempts[ip];if(now-a.second>std::chrono::minutes(10)){a={0,now};}if(a.first>=10)return true;++a.first;return false;};
     try{
       Database database(dbPath);FinanceService service(database);AuthManager auth(database);httplib::Server server;
       auto sendJson=[](httplib::Response& res,const json& value,int status=200){res.status=status;res.set_content(value.dump(2),"application/json; charset=utf-8");};
