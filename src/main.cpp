@@ -41,9 +41,10 @@ int main(){
       auto requireOrigin=[&](const httplib::Request& req,httplib::Response& res){
         if(!sameOrigin(req)){sendJson(res,{{"error","Cross-origin request rejected"}},403);return false;}return true;
       };
-      server.Get("/api/health",[](const httplib::Request&,httplib::Response& res){sendJson(res,{{"status","ok"},{"service","AI Personal Finance Manager"}});});
+      server.Get("/api/health",[&](const httplib::Request&,httplib::Response& res){sendJson(res,{{"status","ok"},{"service","AI Personal Finance Manager"}});});
       server.Post("/api/auth/register",[&](const httplib::Request& req,httplib::Response& res){
         if(!requireOrigin(req,res))return;
+        if(rateLimited(req.remote_addr)){sendJson(res,{{"error","Too many attempts. Try again later."}},429);return;}
         try{auto body=json::parse(req.body);std::string username=body.at("username").get<std::string>(),password=body.at("password").get<std::string>();
           if(!auth.registerUser(username,password)){sendJson(res,{{"error","That username is already taken"}},409);return;}
           auto token=auth.login(username,password);setCookie(res,*token,43200);sendJson(res,{{"authenticated",true}},201);
@@ -52,6 +53,7 @@ int main(){
       });
       server.Post("/api/auth/login",[&](const httplib::Request& req,httplib::Response& res){
         if(!requireOrigin(req,res))return;
+        if(rateLimited(req.remote_addr)){sendJson(res,{{"error","Too many attempts. Try again later."}},429);return;}
         try{auto body=json::parse(req.body);auto token=auth.login(body.at("username").get<std::string>(),body.at("password").get<std::string>());
           if(!token){sendJson(res,{{"error","Invalid username or password"}},401);return;}
           setCookie(res,*token,43200);sendJson(res,{{"authenticated",true}});
