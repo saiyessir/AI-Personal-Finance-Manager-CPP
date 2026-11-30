@@ -30,6 +30,8 @@ int main(){
     auto rateLimited=[&](const std::string& ip){std::lock_guard lock(attemptsMutex);auto now=std::chrono::steady_clock::now();auto& a=attempts[ip];if(now-a.second>std::chrono::minutes(10)){a={0,now};}if(a.first>=10)return true;++a.first;return false;};
     try{
       Database database(dbPath);FinanceService service(database);AuthManager auth(database);httplib::Server server;
+      server.set_payload_max_length(1024*1024);
+      server.set_default_headers({{"X-Content-Type-Options","nosniff"},{"Referrer-Policy","no-referrer"},{"X-Frame-Options","DENY"},{"Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"}});
       auto sendJson=[](httplib::Response& res,const json& value,int status=200){res.status=status;res.set_content(value.dump(2),"application/json; charset=utf-8");};
       auto setCookie=[&](httplib::Response& res,const std::string& token,int age){
         std::string value="finance_session="+token+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+std::to_string(age);
